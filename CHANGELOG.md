@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-11
+
+### Added
+- `User` JPA entity mapped to the `users` table: full name, unique email, phone, password hash, role, enabled flag, and `createdAt`/`updatedAt` timestamps set in `@PrePersist`/`@PreUpdate`.
+- `Role` enum with `CANDIDATE`, `RECRUITER` and `ADMIN`, stored as a string.
+- `UserRepository` with `findByEmail` and `existsByEmail`.
+- Flyway database migrations (`spring-boot-starter-flyway`, `flyway-mysql`). The first migration, `V1__create_users_table.sql`, creates the `users` table with a unique email constraint and a check constraint on the role.
+- `docker-compose.yml` with a MySQL 8.4 service. It reads its credentials from `.env` and has a persistent `mysql_data` volume and a healthcheck.
+
+### Changed
+- Replaced `application.properties` with `application.yml`.
+- The datasource URL is now built from `DB_HOST`, `DB_PORT` and `DB_NAME`, which default to `localhost`, `3306` and `jobconnect`.
+- Hibernate `ddl-auto` is set to `validate`, so the schema is managed only by Flyway. Open-in-view is disabled and the JDBC time zone is UTC.
+- Actuator exposes `health` and `info`, and the health endpoint shows its components.
+- `.env.example` replaces `DB_URL` with `DB_HOST`, `DB_PORT` and `DB_NAME`, and adds `DB_ROOT_PASSWORD` for the MySQL container.
+
 ## 2026-12-10
 
 ### Added
