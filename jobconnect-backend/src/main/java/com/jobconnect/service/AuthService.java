@@ -23,12 +23,18 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final RefreshTokenService refreshTokenService;
     private final String dummyHash;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService) {
+    public AuthService(
+            UserRepository userRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            RefreshTokenService refreshTokenService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
+        this.refreshTokenService = refreshTokenService;
         this.dummyHash = passwordEncoder.encode("dummy-password");
     }
 
@@ -57,8 +63,9 @@ public class AuthService {
         }
     }
 
-    @Transactional(readOnly = true)
-    public LoginResponse login(LoginRequest request) {
+    // Not readOnly any more: login now writes a refresh_tokens row.
+    @Transactional
+    public AuthResult login(LoginRequest request) {
         User user = userRepository.findByEmail(normalizeEmail(request.email())).orElse(null);
 
         // always run the hash check, so response time does not reveal which emails are registered
@@ -69,6 +76,21 @@ public class AuthService {
             throw new InvalidCredentialsException();
         }
 
+        return new AuthResult(loginResponse(user), refreshTokenService.create(user));
+    }
+
+    // Deliberately NOT @Transactional: if it were, an InvalidRefreshTokenException passing through
+    // this method would roll back the "revoke all sessions" step done inside rotate().
+    public AuthResult refresh(String rawRefreshToken) {
+        RefreshTokenService.Rotation rotation = refreshTokenService.rotate(rawRefreshToken);
+        return new AuthResult(loginResponse(rotation.user()), rotation.refreshToken());
+    }
+
+    public void logout(String rawRefreshToken) {
+        refreshTokenService.revoke(rawRefreshToken);
+    }
+
+    private LoginResponse loginResponse(User user) {
         return new LoginResponse(
                 jwtService.generateAccessToken(user),
                 "Bearer",

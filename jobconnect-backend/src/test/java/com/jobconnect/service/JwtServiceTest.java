@@ -67,6 +67,8 @@ class JwtServiceTest {
                 .withPropertyValues(
                         "app.jwt.secret=" + secret,
                         "app.jwt.issuer=" + issuer,
-                        "app.jwt.access-token-minutes=15");
+                        "app.jwt.access-token-minutes=15",
+                        // JwtConfig also registers RefreshTokenProperties, which needs days > 0
+                        "app.refresh-token.days=7");
     }
 }

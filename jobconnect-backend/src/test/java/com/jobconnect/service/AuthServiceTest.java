@@ -1,6 +1,7 @@
 package com.jobconnect.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -8,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -41,12 +43,15 @@ class AuthServiceTest {
     @Mock
     private JwtService jwtService;
 
+    @Mock
+    private RefreshTokenService refreshTokenService;
+
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
         when(passwordEncoder.encode("dummy-password")).thenReturn("DUMMY");
-        authService = new AuthService(userRepository, passwordEncoder, jwtService);
+        authService = new AuthService(userRepository, passwordEncoder, jwtService, refreshTokenService);
     }
 
     @Test
@@ -81,19 +86,46 @@ class AuthServiceTest {
     }
 
     @Test
-    void login_withCorrectPassword_returnsToken() {
+    void login_withCorrectPassword_returnsAccessAndRefreshToken() {
         User user = existingUser();
+        IssuedRefreshToken refreshToken = new IssuedRefreshToken("REFRESH", Instant.now().plusSeconds(3600));
         when(userRepository.findByEmail("asha@example.com")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("Passw0rd123", "HASHED")).thenReturn(true);
         when(jwtService.generateAccessToken(user)).thenReturn("TOKEN");
         when(jwtService.accessTokenSeconds()).thenReturn(900L);
+        when(refreshTokenService.create(user)).thenReturn(refreshToken);
 
-        LoginResponse response = authService.login(new LoginRequest(" Asha@Example.com ", "Passw0rd123"));
+        AuthResult result = authService.login(new LoginRequest(" Asha@Example.com ", "Passw0rd123"));
 
+        LoginResponse response = result.loginResponse();
         assertEquals("TOKEN", response.accessToken());
         assertEquals("Bearer", response.tokenType());
         assertEquals(900L, response.expiresIn());
         assertEquals("asha@example.com", response.user().email());
+        assertSame(refreshToken, result.refreshToken());
+    }
+
+    @Test
+    void refresh_rotatesTheRefreshTokenAndReturnsNewAccessToken() {
+        User user = existingUser();
+        IssuedRefreshToken newRefreshToken = new IssuedRefreshToken("NEW", Instant.now().plusSeconds(3600));
+        when(refreshTokenService.rotate("OLD"))
+                .thenReturn(new RefreshTokenService.Rotation(user, newRefreshToken));
+        when(jwtService.generateAccessToken(user)).thenReturn("NEW-ACCESS");
+        when(jwtService.accessTokenSeconds()).thenReturn(900L);
+
+        AuthResult result = authService.refresh("OLD");
+
+        assertEquals("NEW-ACCESS", result.loginResponse().accessToken());
+        assertSame(newRefreshToken, result.refreshToken());
+    }
+
+    @Test
+    void logout_revokesTheRefreshToken() {
+        authService.logout("OLD");
+
+        verify(refreshTokenService).revoke("OLD");
+        verifyNoInteractions(jwtService);
     }
 
     @Test
@@ -126,7 +158,7 @@ class AuthServiceTest {
     private void assertLoginFails(String password) {
         LoginRequest request = new LoginRequest("asha@example.com", password);
         assertThrows(InvalidCredentialsException.class, () -> authService.login(request));
-        verifyNoInteractions(jwtService);
+        verifyNoInteractions(jwtService, refreshTokenService);
     }
 
     private static User existingUser() {

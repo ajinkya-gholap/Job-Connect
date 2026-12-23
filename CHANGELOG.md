@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-12-23
+
+### Added
+- `POST /api/v1/auth/refresh` endpoint. It reads the `refresh_token` cookie and returns a new `LoginResponse` along with a new refresh token cookie. The old refresh token stops working.
+- `POST /api/v1/auth/logout` endpoint. It revokes the refresh token, clears the cookie and returns `204 No Content`. A missing or unknown token is ignored.
+- Refresh tokens (`RefreshToken` entity, `RefreshTokenRepository`, `RefreshTokenService`). Each token is 32 random bytes, Base64URL-encoded, and lasts 7 days. The database stores only the token's SHA-256 hash, never the token itself.
+- Reuse detection: if a refresh token that was already used comes back, every session of that user is revoked and the request gets `401`.
+- `RefreshTokenCookie` builds the `refresh_token` cookie: `HttpOnly`, `SameSite=Strict`, path `/api/v1/auth`, and a `Max-Age` equal to the token's remaining lifetime. `Secure` is set from config.
+- Flyway migration `V6__refresh_token_hash_varchar.sql` changes `refresh_tokens.token_hash` from `CHAR(64)` to `VARCHAR(64)` (`ascii_bin`), which `ddl-auto: validate` requires.
+- `RefreshTokenProperties` reads the `app.refresh-token` settings: `days` (7) and `cookie-secure` (from `COOKIE_SECURE`, default `false` for local HTTP).
+- CORS for `/api/**` (`CorsProperties`, `app.cors.allowed-origins` from `CORS_ALLOWED_ORIGINS`, default `http://localhost:5173`). It allows methods `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS`, the headers `Authorization` and `Content-Type`, and credentials. Preflight answers are cached for 1 hour.
+- `GlobalExceptionHandler` returns `401` with the title "Session expired" when a refresh token is missing, unknown, expired, revoked or belongs to a disabled user (`InvalidRefreshTokenException`).
+- Temporary `AccessDemoController` with `GET /api/v1/candidate/ping`, `/recruiter/ping` and `/admin/ping` for testing role rules. It will be removed in the next update.
+- Unit tests: `RefreshTokenServiceTest` (9 tests) covers hash-only storage, rotation, reuse detection, expired, unknown, missing and disabled-user cases, and logout. `AuthServiceTest` now also covers refresh and logout.
+
+### Changed
+- Login now also sets the `refresh_token` cookie. The JSON response never contains the refresh token.
+- `AuthService.login` runs in a read-write transaction, because it now saves a refresh token.
+- `SecurityConfig` adds role rules: `/api/v1/admin/**` requires `ADMIN`, `/api/v1/recruiter/**` requires `RECRUITER` and `/api/v1/candidate/**` requires `CANDIDATE`. The wrong role gets `403` and a missing token gets `401`. CORS is enabled in the filter chain.
+- `JwtConfig` also registers `RefreshTokenProperties`.
+- `JwtServiceTest` supplies `app.refresh-token.days`, which the test context now needs.
+
 ## 2026-12-16
 
 ### Added
