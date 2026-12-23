@@ -7,11 +7,14 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.jobconnect.dto.LoginRequest;
+import com.jobconnect.dto.LoginResponse;
 import com.jobconnect.dto.RegisterRequest;
 import com.jobconnect.dto.UserResponse;
 import com.jobconnect.entity.Role;
 import com.jobconnect.entity.User;
 import com.jobconnect.exception.EmailAlreadyExistsException;
+import com.jobconnect.exception.InvalidCredentialsException;
 import com.jobconnect.repository.UserRepository;
 
 @Service
@@ -19,15 +22,19 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+    private final String dummyHash;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtService jwtService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.dummyHash = passwordEncoder.encode("dummy-password");
     }
 
     @Transactional
     public UserResponse register(RegisterRequest request) {
-        String email = request.email().trim().toLowerCase(Locale.ROOT);
+        String email = normalizeEmail(request.email());
 
         if (userRepository.existsByEmail(email)) {
             throw new EmailAlreadyExistsException(email);
@@ -48,5 +55,28 @@ public class AuthService {
             // two requests with the same email at the same moment: the unique key wins
             throw new EmailAlreadyExistsException(email);
         }
+    }
+
+    @Transactional(readOnly = true)
+    public LoginResponse login(LoginRequest request) {
+        User user = userRepository.findByEmail(normalizeEmail(request.email())).orElse(null);
+
+        // always run the hash check, so response time does not reveal which emails are registered
+        String hash = user != null ? user.getPasswordHash() : dummyHash;
+        boolean passwordMatches = passwordEncoder.matches(request.password(), hash);
+
+        if (user == null || !passwordMatches || !user.isEnabled()) {
+            throw new InvalidCredentialsException();
+        }
+
+        return new LoginResponse(
+                jwtService.generateAccessToken(user),
+                "Bearer",
+                jwtService.accessTokenSeconds(),
+                UserResponse.from(user));
+    }
+
+    private static String normalizeEmail(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
     }
 }

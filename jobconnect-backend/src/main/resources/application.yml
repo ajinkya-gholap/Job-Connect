@@ -20,6 +20,10 @@ spring:
 
 app:
   version: 0.1.0
+  jwt:
+    secret: ${JWT_SECRET}
+    issuer: jobconnect
+    access-token-minutes: 15
 
 management:
   endpoints:
